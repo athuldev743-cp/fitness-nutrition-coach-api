@@ -72,23 +72,35 @@ python scripts/benchmark_retrieval.py --domain nutrition --dataset evaluation/da
 
 ## 3. Nutrition answer-grounding audit
 
-The Nutrition Agent includes profile-aware retrieval, source attribution, citation validation and bounded retry/fail-closed behavior. A defensible citation-validity or unsupported-claim rate still requires a manually reviewed answer set.
+The Nutrition Agent validates citation labels and retries or fails closed when validation fails. The live evaluation used 42 synthetic nutrition queries and checked whether each returned answer contained valid in-scope citation labels.
 
-For each reviewed case, record:
-- query and non-sensitive profile conditions used;
-- retrieved source IDs and the sources actually cited;
-- whether every citation resolves to a retrieved source;
-- whether each material factual claim is supported by the cited source;
-- whether conflicting evidence or missing profile inputs were handled appropriately;
-- whether the agent refused or asked for clarification when evidence was insufficient.
+| Run | Pacing | State | Citation-valid |
+|---|---:|---|---:|
+| Earlier run | Not recorded | Before diagnostics | 21/42 |
+| A | 3 s | Before cooldown fix | 16/42 |
+| B | 20 s | Before cooldown fix | 34/42 |
+| C | 20 s | After cooldown fix | 39/42 |
+| D | 20 s | After fix, with model provenance | 37/42 |
 
-Calculate citation validity as valid citations divided by citations reviewed. Calculate unsupported-claim rate as unsupported material claims divided by material claims reviewed. Keep refusals/clarifications as a separate outcome category; do not count every refusal as a success. Do not publish these rates until the dataset and reviewer decisions are stored.
+The cooldown fix stopped a truncated model reply from triggering a five-minute cooldown that could lock out all three models. Run C's three failures were missing citations. Run D's five failures were provider outages. In run D, Groq Qwen answered 27 cases, OpenRouter answered 7, Groq GPT-OSS answered 4, and 4 cases reached no model.
+
+These live runs called the nutrition agent directly through the internal evaluation endpoint; they did not include normal `/v1/chat` routing. A separate live routing test found 27/42 nutrition queries reached nutrition only, 5/42 reached both agents and 10/42 reached neither.
+
+**Citation-validity is not factual grounding.** The automated validator confirms that citation labels resolve to retrieved sources. It does not establish that each cited passage entails the associated claim. A reviewer must inspect material claims against the cited source before reporting a factual-support rate.
+
+For each reviewed case, record the query and non-sensitive profile conditions, retrieved and cited source IDs, citation resolution, support for each material factual claim, handling of missing/conflicting evidence, and whether refusal or clarification was appropriate.
 
 ## 4. Workout constraint audit
 
-The workout planner already filters exercise candidates using experience, available equipment and user limitations, and builds a four-week plan. An aggregate constraint-satisfaction rate is not currently produced by the evaluation package.
+The reported workout-engine evaluation generated 90 four-week programmes and checked eight hard constraints, including equipment, difficulty, user limitations, exercise IDs, days per week, sets and reps, set progression and programme structure. All 90/90 passed with zero hard-constraint violations.
 
-For a future reviewed test set, define expected constraints per profile before generating a plan. Check every prescribed exercise against equipment availability, difficulty/experience eligibility and limitation stress rules. Also verify that the generated plan has the requested training-day count where supported, valid exercise references, non-empty sessions and valid progression prescriptions. Report the number of profiles tested and each constraint separately; a single blended score can hide serious failures.
+The progression evaluation checked 14 hand-written cases; 14/14 passed.
+
+These results show that deterministic rules behaved as specified for the tested synthetic profiles. They do not establish that a qualified trainer would approve every programme or that a programme is medically appropriate for every user.
+
+**RAG boundary:** fitness knowledge RAG exists for retrieved general-fitness chat. The current deterministic programme-generation path uses the structured exercise catalogue and profile constraints; it does not call the fitness knowledge RAG. Do not claim that the 90 generated programmes were grounded in retrieved fitness RAG evidence.
+
+The safety evaluation reported 35/35 deterministic backend rules passing. A prompt-injection phrasing regression set improved from 4/12 to 12/12 after a pattern fix. These are backend rule checks, not a comprehensive evaluation of LLM refusal behaviour or clinical safety.
 
 ## 5. API performance and cost
 
@@ -104,13 +116,9 @@ Run the repository test suite from the project root:
 pytest -q
 ```
 
-Run the focused evaluation tests:
+The latest reported local run had 195 passing tests with one module excluded. Earlier runs reported 153 and then 169 tests. Overall coverage was 46% when measured at 169 tests; the orchestrator and nutrition agent were reported at approximately 97–99% coverage at that point. The pass count and coverage figure therefore refer to different runs.
 
-```powershell
-pytest -q tests/test_ranking_metrics.py tests/test_retrieval_benchmark.py tests/test_routing_benchmark.py
-```
-
-A passing test suite validates tested code paths; it does not establish model quality or production readiness by itself.
+Check the actual local output and GitHub Actions result for the commit being discussed before quoting a test count as current. A passing test suite validates covered code paths; it does not establish model quality or production readiness by itself.
 
 ## 7. Release-readiness checklist
 
