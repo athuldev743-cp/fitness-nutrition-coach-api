@@ -12,6 +12,7 @@ from agent.grounded_chat import answer_chat
 from agent.retrieved_chat import answer_chat_retrieved
 from agent.router import available_tools, choose_tool
 from agent.routing import route_message
+from agent.intent_resolver import resolve_deterministic_intent
 from agent.whatif_route import regex_detect
 from engine.models import SetResult, Target
 from engine.progression import next_target
@@ -219,7 +220,9 @@ def _handle_message_impl(llm, text: str, exercises: list[Exercise], profile=None
         result["total_s"] = time.perf_counter() - t0
         return result
     has_programme = programs is None or programs.latest_program() is not None
-    decision = route_message(llm, text, exercises, available_tools(has_programme))
+    decision = resolve_deterministic_intent(text, has_programme=has_programme)
+    if decision is None:
+        decision = route_message(llm, text, exercises, available_tools(has_programme))
     if not decision["data"]:
         result = {"tool": None, "status": "error", "data": {},
                   "reply": "Sorry, I couldn't understand that."}
