@@ -307,7 +307,6 @@ class NutritionAgent:
         served_by: list[dict[str, Any]] = []
         previous_answer: str | None = None
         previous_food_violations: list[str] = []
-        previous_food_violations: list[str] = []
 
         for attempt in range(1, MAX_CITATION_ATTEMPTS + 1):
             try:
@@ -410,6 +409,7 @@ class NutritionAgent:
                 last_diagnostic["pipeline_stage"] = "food_constraint_validation"
                 last_diagnostic["food_constraint_validation"] = "failed"
                 last_diagnostic["food_constraint_violations"] = food_violations
+                previous_food_violations = food_violations
                 previous_answer = answer
                 if attempt < MAX_CITATION_ATTEMPTS:
                     continue
