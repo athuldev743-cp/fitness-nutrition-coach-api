@@ -212,13 +212,12 @@ Run tests locally with `pytest -q`. Treat the actual command output and the CI r
 
 ## Known limitations
 
-- **Citation validity is not factual support.** The automated check confirms labels, not that the cited text supports each claim. Factual support still needs human review.
-- **Live results vary between runs** (16/42 to 39/42 so far), mainly with free-tier provider availability and pacing. Why qwen answered only 27 of 42 cases in the last run has not been root-caused.
-- **The reranker in production is unconfirmed.** The retrieval numbers above come from a local reranker. A separate run with no reranking available fell back to RRF for all 42 queries.
-- **Routing is keyword-based.** It missed 5 of 40 held-out queries. Mixed queries run the two agents in sequence, not in parallel.
-- **Fitness RAG is not part of programme construction.** It supports the retrieved general-fitness chat path, while the workout planner currently builds programmes from the structured exercise catalogue and deterministic constraints. If research-backed programme selection is a product requirement, integrate and evaluate that path separately.
-- **Nutrition questions without a known keyword are not routed to the nutrition agent.** Of the 42 nutrition evaluation queries, `/v1/chat` routes 27 to the nutrition agent only, 5 to both agents and 10 to neither (for example "potassium intake recommendations" or "iron requirement for women" get a clarification prompt). The live nutrition evaluation bypasses this step. Clients can avoid the gap with the optional `agent` field on `/v1/chat`.
-- **Mixed-agent status:** when one agent returns `refused` or `error` and the other `ok`, the combined status becomes `needs_clarification`.
-- **Coverage is uneven:** several engine modules had no test coverage in the measured run.
-- **Saved nutrition preferences are sent to the cloud LLM providers.** Dietary pattern, excluded foods, allergies and the other saved nutrition fields are part of the nutrition prompt and are not redacted. Such prompts carry the `FACTS:` marker, so they are never cached and, in hybrid mode, stay on the local model.
-- **MCP and A2A are design notes, not features.**
+- **Workout knowledge RAG is not wired into programme generation.** The planner uses the structured exercise catalogue and deterministic profile constraints. Fitness RAG is used for retrieved general-fitness chat. This distinction matters when describing the system in interviews.
+- **Routing is keyword-based.** The orchestrator uses deterministic patterns. Ambiguous or unfamiliar nutrition wording can be routed to clarification or the wrong path. Mixed requests run fitness first and nutrition second, not in parallel.
+- **Nutrition citation checks are syntactic.** The agent verifies that citation labels exist in the retrieved set, but does not automatically prove that every cited passage entails the associated claim.
+- **Retrieval quality needs reviewed labels.** Benchmark scripts and JSONL datasets exist, but quality scores should not be presented as independently validated until the labels and reports have been reviewed and versioned with the matching corpus snapshot.
+- **Workout constraint tests are not a clinical guarantee.** Deterministic equipment, difficulty and limitation checks reduce known mismatches; they do not establish that a programme is medically appropriate for every user.
+- **The nutrition reranker is optional.** When its configured service is unavailable, nutrition retrieval falls back to RRF. Reports must identify fallback cases rather than describing them as reranked results.
+- **Nutrition profile fields are sent to cloud LLM providers.** Dietary pattern, preferred/excluded foods, allergies and intolerances are included in the nutrition prompt. The prompt is marked as profile context and is not cached; in hybrid mode these marked requests remain on the local model.
+- **MCP and A2A are not implemented.** They remain possible future integration options; the current agents are in-process components behind shared contracts.
+- **The chat stream endpoint is not token streaming.** It completes the chat request and then streams the finished response.
