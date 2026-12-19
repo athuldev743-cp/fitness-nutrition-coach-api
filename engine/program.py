@@ -4,6 +4,7 @@ user's level, equipment, limitations and health check.
 Quality rules: one exercise per movement pattern and main muscle in a session; beginners start on the lower rung of a
 ladder, intermediate and advanced users on a higher rung, and everyone moves up a rung in the build weeks."""
 import json
+import re
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -187,7 +188,40 @@ def _exercise_minutes(rx: Prescription, sets: int) -> float:
     return sets * (work + rx.rest_seconds) / 60
 
 
-def _pick(muscle, pool, chosen, used_patterns, owned, phase, tiers, level, by_id, families, goal="general"):
+def _evidence_rank(ex: Exercise, knowledge_evidence=None) -> int:
+    """Rank catalogue exercises by explicit mentions in retrieved workout evidence.
+
+    This is advisory only: callers must pass an already safety-filtered candidate pool.
+    Exact exercise-name mentions outrank token overlap; no evidence preserves legacy order.
+    """
+    if not knowledge_evidence:
+        return 0
+    parts = []
+    for item in knowledge_evidence:
+        if isinstance(item, dict):
+            value = item.get("text", "")
+        else:
+            value = getattr(item, "text", "")
+        if isinstance(value, str):
+            parts.append(value.lower().replace("-", " "))
+    evidence = " ".join(parts)
+    if not evidence:
+        return 0
+    name = " ".join(re.findall(r"[a-z0-9]+", ex.name.lower()))
+    evidence_words = set(re.findall(r"[a-z0-9]+", evidence))
+    name_words = set(re.findall(r"[a-z0-9]+", name))
+    exact = bool(name and name in " ".join(re.findall(r"[a-z0-9]+", evidence)))
+    descriptor_words = {
+        word for value in (*ex.primary, ex.movement)
+        for word in re.findall(r"[a-z0-9]+", str(value).lower())
+        if len(word) > 2
+    }
+    overlap = len((name_words | descriptor_words) & evidence_words)
+    return -(100 if exact else 0) - overlap
+
+
+def _pick(muscle, pool, chosen, used_patterns, owned, phase, tiers, level, by_id, families,
+          goal="general", knowledge_evidence=None):
     candidates = [e for e in pool if muscle in e.primary and not _redundant(e, chosen, families)]
     if not candidates:
         return None
@@ -201,6 +235,7 @@ def _pick(muscle, pool, chosen, used_patterns, owned, phase, tiers, level, by_id
             e.movement == "isolation",                                  # compound lifts first
             0 if set(e.equipment) & owned else 1,                       # use the equipment they own
             _goal_rank(e, goal),
+            _evidence_rank(e, knowledge_evidence),
             0 if (phase == "build" and tiers[e.id] == "build") else 1,  # build weeks: harder tier first
             e.movement in used_patterns,                                # variety within the session
             placement,
@@ -212,7 +247,8 @@ def _pick(muscle, pool, chosen, used_patterns, owned, phase, tiers, level, by_id
 
 
 def _build_block(phase, split_days, level, pool, owned, budget, cap, tiers, templates, goal,
-                 by_id, families, day_caps=None, day_goals=None, avoid=None, anchors=None) -> dict[int, list[Exercise]]:
+                 by_id, families, day_caps=None, day_goals=None, avoid=None, anchors=None,
+                 knowledge_evidence=None) -> dict[int, list[Exercise]]:
     last_week = 2 if phase == "foundation" else 4  # the block's heaviest week must still fit the budget
     block: dict[int, list[Exercise]] = {}
     seen_by_label: dict[str, set[str]] = {}
@@ -220,7 +256,7 @@ def _build_block(phase, split_days, level, pool, owned, budget, cap, tiers, temp
         a = list(a)
         if any(c.movement == "hinge" and set(c.equipment) & LOADED_EQUIPMENT for c in a[2]):  # one heavy hinge per session
             a[1] = [e for e in a[1] if not (e.movement == "hinge" and set(e.equipment) & LOADED_EQUIPMENT)]
-        return _pick_goal(*a, goal=goal, **k)
+        return _pick_goal(*a, goal=goal, knowledge_evidence=knowledge_evidence, **k)
     cond_pool = [e for e in pool if e.movement in CONDITIONING_MOVEMENTS]
     pool = [e for e in pool if e.movement not in CONDITIONING_MOVEMENTS]
     n_cond = GOAL_CONDITIONING.get(goal, 0)
@@ -361,7 +397,10 @@ def _label(split: str, groups: list[str]) -> str:
     return " + ".join(g.replace("_", " ") for g in groups).capitalize()
 
 
-def build_program(exercises: list[Exercise], profile: UserProfile, days_per_week: int | None = None, goals: list[str] | None = None, _probe: bool = False, _force_split: str | None = None, avoid_ids: set[str] | None = None) -> dict:
+def build_program(exercises: list[Exercise], profile: UserProfile, days_per_week: int | None = None,
+                  goals: list[str] | None = None, _probe: bool = False,
+                  _force_split: str | None = None, avoid_ids: set[str] | None = None,
+                  knowledge_evidence=None) -> dict:
     gate = screening_gate(profile)
     if gate:
         return {"status": "blocked_health", "reply": gate, "program": None}
@@ -382,7 +421,8 @@ def build_program(exercises: list[Exercise], profile: UserProfile, days_per_week
     if _force_split:
         split = _force_split
     elif split == "push_pull_legs":
-        _sp = build_program(exercises, profile.model_copy(update={"session_minutes": 90}), days_per_week, goals, _probe=True, _force_split="push_pull_legs")
+        _sp = build_program(exercises, profile.model_copy(update={"session_minutes": 90}), days_per_week, goals,
+                            _probe=True, _force_split="push_pull_legs", knowledge_evidence=knowledge_evidence)
         _thin = _thin_days(_sp["program"], exercises) if _sp["program"] is not None else []
         if _thin:
             split = "full_body" if used_days <= 3 else "upper_lower"
@@ -405,10 +445,16 @@ def build_program(exercises: list[Exercise], profile: UserProfile, days_per_week
     for phase in ("foundation", "build"):
         pool = allowed_exercises(exercises, level, equipment, profile.limitations, phase, tiers)
         blocks[phase] = _build_block(phase, split_days, level, pool, owned, profile.session_minutes,
-                                     cap, tiers, templates, goal, by_id, families, blocks.get("foundation"), day_goals=day_goals, avoid={d: set(avoid_ids or ()) for d in range(1, len(split_days) + 1)})
+                                     cap, tiers, templates, goal, by_id, families, blocks.get("foundation"),
+                                     day_goals=day_goals,
+                                     avoid={d: set(avoid_ids or ()) for d in range(1, len(split_days) + 1)},
+                                     knowledge_evidence=knowledge_evidence)
         blocks[phase + "_b"] = _build_block(phase, split_days, level, pool, owned, profile.session_minutes,
-                                            cap, tiers, templates, goal, by_id, families, blocks.get("foundation"), day_goals=day_goals,
-                                            avoid={d: ids | set(avoid_ids or ()) for d, ids in _variant_avoid(blocks[phase]).items()}, anchors={d: x[:KEEP_ANCHORS] for d, x in blocks[phase].items()})
+                                            cap, tiers, templates, goal, by_id, families, blocks.get("foundation"),
+                                            day_goals=day_goals,
+                                            avoid={d: ids | set(avoid_ids or ()) for d, ids in _variant_avoid(blocks[phase]).items()},
+                                            anchors={d: x[:KEEP_ANCHORS] for d, x in blocks[phase].items()},
+                                            knowledge_evidence=knowledge_evidence)
     if not all(len(day) > 0 for block in blocks.values() for day in block.values()):
         return {"status": "no_exercises", "program": None,
                 "reply": "I couldn't build a full programme with your equipment, level and limitations: some training days would have no exercises. A doctor or physiotherapist can tell you which exercises suit you."}
@@ -437,6 +483,8 @@ def build_program(exercises: list[Exercise], profile: UserProfile, days_per_week
 
     split_muscles = set().union(*(day_muscles(d) for d in split_days))
     notes += _coverage_notes(exercises, level, equipment, profile.limitations, split_muscles, tiers)
+    if knowledge_evidence:
+        notes.append("Retrieved workout knowledge was available as an advisory input; profile and safety constraints remain authoritative.")
     covered = {m for wk in weeks for s in wk.sessions for e in s.exercises for m in by_id[e.exercise_id].primary}
     explained = " ".join(notes).lower()
     for m in sorted(split_muscles - covered, key=PRIORITY.index):

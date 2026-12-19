@@ -66,7 +66,27 @@ def start_program(exercises: list[Exercise], profile: UserProfile, programs: Pro
     prev_rows = programs.sessions(prev["id"]) if prev else []
     done_block = prev is not None and bool(prev_rows) and not any(r["status"] == "planned" for r in prev_rows)
     from engine.next_block import accessory_ids
-    result = build_program(exercises, profile, days, goals=goals, avoid_ids=accessory_ids(prev["program"]) if done_block else None)
+    knowledge_evidence = []
+    try:
+        from rag.safe_search import retrieve_evidence
+        query = (
+            f"workout programming for {profile.goal} goal, {profile.experience} level, "
+            f"{days or 'profile-based'} training days per week, "
+            f"{', '.join(profile.equipment or ['bodyweight'])} equipment; "
+            "exercise selection, safe progression, sets, repetitions and rest periods"
+        )
+        outcome = retrieve_evidence(query, limit=5)
+        if outcome.status == "ok":
+            knowledge_evidence = outcome.evidence
+    except Exception:
+        # Retrieval is advisory. A knowledge-store outage must not disable the
+        # existing deterministic planner or bypass its profile/safety constraints.
+        knowledge_evidence = []
+    result = build_program(
+        exercises, profile, days, goals=goals,
+        avoid_ids=accessory_ids(prev["program"]) if done_block else None,
+        knowledge_evidence=knowledge_evidence,
+    )
     if result["status"] != "ok":
         return {"status": result["status"], "reply": result["reply"]}
     if history is not None:  # use the last 4 weeks of logs: promote, step back, rebalance
