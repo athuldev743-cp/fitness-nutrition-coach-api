@@ -77,9 +77,9 @@ def test_start_program_retrieves_knowledge_and_passes_it_to_builder(monkeypatch)
 def test_retrieved_evidence_cannot_override_profile_safety_constraints():
     exercises = load_exercises()
     profile = UserProfile(
-        name="Test", screening="clear", experience="beginner",
-        equipment=["bodyweight"], limitations=["knee"],
-        goal="general", session_minutes=45,
+        name="Test", screening="clear", experience="intermediate",
+        equipment=["dumbbells", "bench", "pull_up_bar", "row_bar", "cardio_machine"],
+        limitations=["knee"], goal="muscle", session_minutes=60,
     )
     result = build_program(
         exercises, profile,
