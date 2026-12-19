@@ -82,11 +82,11 @@ def _meal_constraint_violations(answer: str, profile: UserProfile | None) -> lis
     """
     if profile is None:
         return []
-    heading = re.search(r"(?im)^##\\s+Meals\\s*$", answer)
+    heading = re.search(r"(?im)^##\s+Meals\s*$", answer)
     if not heading:
         return []
     tail = answer[heading.end():]
-    next_heading = re.search(r"(?im)^##\\s+", tail)
+    next_heading = re.search(r"(?im)^##\s+", tail)
     section = tail[:next_heading.start()] if next_heading else tail
     lines = [line for line in section.splitlines() if line.lstrip().startswith(("-", "*"))]
     violations = []
@@ -96,22 +96,22 @@ def _meal_constraint_violations(answer: str, profile: UserProfile | None) -> lis
             if not term:
                 continue
             words = term.split()
-            pattern = r"(?<!\\w)" + r"\\s+".join(re.escape(w) for w in words[:-1])
+            pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words[:-1])
             last = words[-1]
-            pattern += (r"\\s+" if words[:-1] else "") + re.escape(last.rstrip("s"))
+            pattern += (r"\s+" if words[:-1] else "") + re.escape(last.rstrip("s"))
             if last.endswith("s"):
                 pattern += "?"
             else:
                 pattern += "s?"
-            compiled = re.compile(pattern + r"(?!\\w)", re.IGNORECASE)
+            compiled = re.compile(pattern + r"(?!\w)", re.IGNORECASE)
             for line in lines:
                 for match in compiled.finditer(line):
                     before, after = line[:match.start()], line[match.end():]
                     absent = bool(re.search(
-                        r"(?:\\bno|\\bwithout|\\bfree\\s+of|\\bavoid(?:ing)?|"
-                        r"\\bexclude(?:d)?|\\bnot\\s+contain(?:s)?)\\s+(?:the\\s+)?$",
+                        r"(?:\bno|\bwithout|\bfree\s+of|\bavoid(?:ing)?|"
+                        r"\bexclude(?:d)?|\bnot\s+contain(?:s)?)\s+(?:the\s+)?$",
                         before[-50:], re.IGNORECASE,
-                    )) or bool(re.match(r"\\s*-?\\s*free\\b", after, re.IGNORECASE))
+                    )) or bool(re.match(r"\s*-?\s*free\b", after, re.IGNORECASE))
                     if not absent:
                         violations.append(f"{category}:{value}")
                         break
@@ -307,6 +307,7 @@ class NutritionAgent:
         served_by: list[dict[str, Any]] = []
         previous_answer: str | None = None
         previous_food_violations: list[str] = []
+        previous_food_violations: list[str] = []
 
         for attempt in range(1, MAX_CITATION_ATTEMPTS + 1):
             try:
@@ -335,11 +336,16 @@ class NutritionAgent:
                     messages.append({
                         "role": "user",
                         "content": (
-                            "Your previous response did not follow the citation contract. "
-                            "Rewrite the answer. Cite factual claims using only these exact "
-                            f"labels: {', '.join(f'[{label}]' for label in sorted(allowed))}. "
-                            "Do not use numbered references such as [1], URLs, or invented labels. "
-                            "If the evidence is insufficient, state that instead of guessing."
+                            "Your previous response did not satisfy the output checks. "
+                            + (
+                                "Remove these saved allergy/excluded-food ingredients from every meal: "
+                                + ", ".join(previous_food_violations) + ". "
+                                if previous_food_violations else ""
+                            )
+                            + "Rewrite the answer. Cite factual claims using only these exact "
+                            + f"labels: {', '.join(f'[{label}]' for label in sorted(allowed))}. "
+                            + "Do not use numbered references such as [1], URLs, or invented labels. "
+                            + "If the evidence is insufficient, state that instead of guessing."
                         ),
                     })
                 # A full diet plan is long and reasoning models spend tokens thinking first,
@@ -404,7 +410,6 @@ class NutritionAgent:
                 last_diagnostic["pipeline_stage"] = "food_constraint_validation"
                 last_diagnostic["food_constraint_validation"] = "failed"
                 last_diagnostic["food_constraint_violations"] = food_violations
-                previous_food_violations = food_violations
                 previous_answer = answer
                 if attempt < MAX_CITATION_ATTEMPTS:
                     continue
