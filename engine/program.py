@@ -4,6 +4,7 @@ user's level, equipment, limitations and health check.
 Quality rules: one exercise per movement pattern and main muscle in a session; beginners start on the lower rung of a
 ladder, intermediate and advanced users on a higher rung, and everyone moves up a rung in the build weeks."""
 import json
+import re
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -483,7 +484,7 @@ def build_program(exercises: list[Exercise], profile: UserProfile, days_per_week
     split_muscles = set().union(*(day_muscles(d) for d in split_days))
     notes += _coverage_notes(exercises, level, equipment, profile.limitations, split_muscles, tiers)
     if knowledge_evidence:
-        notes.append("Exercise selection was informed by retrieved workout knowledge where it matched safe catalogue options.")
+        notes.append("Retrieved workout knowledge was available as an advisory input; profile and safety constraints remain authoritative.")
     covered = {m for wk in weeks for s in wk.sessions for e in s.exercises for m in by_id[e.exercise_id].primary}
     explained = " ".join(notes).lower()
     for m in sorted(split_muscles - covered, key=PRIORITY.index):
