@@ -316,3 +316,57 @@ def test_training_context_is_compacted_and_bounded():
     assert "Exercise 0" in formatted
     assert "Exercise 7" not in formatted
     assert "not scientific evidence" in formatted
+
+
+def _diet_profile():
+    return UserProfile(
+        name="Test User", goal="muscle", activity_level="moderately_active",
+        dietary_pattern="vegetarian", preferred_foods=["dal", "rice"],
+        excluded_foods=["mushroom"], allergies=["peanut"], meals_per_day=3,
+    )
+
+
+def _diet_answer(meal):
+    return (
+        "## Summary\\nA practical plan for your goal.\\n"
+        "## Meals\\n### 07:30 AM | Breakfast\\n"
+        f"- {meal} [S1]\\n"
+        "## Tips\\n- Choose balanced portions [S1].\\n"
+        "## Note\\nGeneral guidance.\\n"
+    )
+
+
+def test_diet_plan_retries_allergen_meal_and_accepts_safe_rewrite():
+    llm = MagicMock()
+    llm.create_chat_completion.side_effect = [
+        {"choices": [{"message": {"content": _diet_answer("Peanut butter toast: 2 slices")}}]},
+        {"choices": [{"message": {"content": _diet_answer("Dal and rice: 1 bowl")}}]},
+    ]
+    result = NutritionAgent(llm, retriever=lambda *a, **k: [chunk()]).run(
+        AgentRequest(user_id="test-user", message="Create a diet plan", profile=_diet_profile())
+    )
+    assert result.status is AgentStatus.OK
+    assert "Peanut butter" not in result.message
+    assert "Dal and rice" in result.message
+    assert result.metadata["food_constraint_validation"] == "passed"
+    assert llm.create_chat_completion.call_count == 2
+
+
+def test_diet_plan_fails_closed_when_food_restrictions_remain_violated():
+    llm = MagicMock()
+    unsafe = _diet_answer("Peanut butter with mushroom: 1 serving")
+    llm.create_chat_completion.return_value = {"choices": [{"message": {"content": unsafe}}]}
+    result = NutritionAgent(llm, retriever=lambda *a, **k: [chunk()]).run(
+        AgentRequest(user_id="test-user", message="Create a diet plan", profile=_diet_profile())
+    )
+    assert result.status is AgentStatus.UNAVAILABLE
+    assert "Peanut butter" not in result.message
+    assert result.metadata["pipeline_stage"] == "food_constraint_validation"
+    assert "allergy:peanut" in result.metadata["food_constraint_violations"]
+    assert "excluded_food:mushroom" in result.metadata["food_constraint_violations"]
+
+
+def test_meal_constraint_validator_ignores_explicitly_absent_foods():
+    from agent.nutrition import _meal_constraint_violations
+    answer = _diet_answer("Peanut-free granola and mushroom-free sauce")
+    assert _meal_constraint_violations(answer, _diet_profile()) == []
