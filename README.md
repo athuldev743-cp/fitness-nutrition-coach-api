@@ -166,28 +166,59 @@ Deployment notes are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Evaluation
 
-The repository includes evaluation tooling and datasets for routing, fitness and nutrition retrieval, workout constraints, progression and safety. These datasets and scripts are evaluation infrastructure; their existence does not by itself establish that the labels have been independently reviewed or that the reported results represent production quality.
+FitApp has been evaluated across deterministic workout logic, progression, safety rules, routing, retrieval and live nutrition answers. The datasets used for these runs are **synthetic and developer-labelled**; they are not independent human-reviewed clinical or product-quality benchmarks. Exact dates were not recorded for every run, so the sequence below is the order in which results were reported.
 
-**Current reporting rule:** do not publish an accuracy, retrieval-quality, citation-grounding, safety or end-to-end latency score until the dataset labels, corpus snapshot, model/reranker configuration and generated report have been reviewed and retained together. The evaluation guide currently marks the headline quality metrics as not yet defensible.
+### Results snapshot
 
-| Area | Available evaluation | Current reporting status |
+| Area | Evaluation | Reported result |
 |---|---|---|
-| Agent routing | Labelled JSONL benchmark; accuracy, confusion matrix, per-route precision/recall/F1 | No independently verified score published |
-| Fitness retrieval | Vector-only vs hybrid RRF vs cross-encoder reranking; Precision@K, Recall@K, MRR@K, NDCG@K and retrieval latency | No independently verified score published |
-| Nutrition retrieval | Same retrieval comparison, including reranker fallback status | No independently verified score published |
-| Workout generation | Profile-based constraint audit for equipment, difficulty, limitations, references, session count, four-week structure and prescriptions | Test/benchmark tooling exists; no aggregate quality claim published |
-| Progression | Deterministic progression cases | Unit/evaluation cases exist; no broad real-user quality claim |
-| Nutrition grounding | Citation-label validation and a manual claim-support audit protocol | Citation labels are checked; factual entailment is not automatically proven |
-| Safety | Deterministic safety rules and red-team cases | Passing rule tests do not establish medical safety |
-| API performance and cost | Retrieval timing and scripts for live evaluation | End-to-end API latency and request cost are not established by retrieval benchmarks |
+| Workout generation | 90 generated four-week programmes checked against eight hard constraints | 90/90 passed; zero hard-constraint violations |
+| Progression | Hand-written expected outcomes | 14/14 passed |
+| Safety rules | Deterministic red-team rules | 35/35 passed |
+| Safety prompt-injection phrasings | Regression phrases | Improved from 4/12 to 12/12 after a pattern fix |
+| Routing | Held-out set, 10 examples per route | 35/40 (87.5%) |
+| Nutrition retrieval | 42 labelled queries, top 5 | MRR@5: vector 0.71, hybrid RRF 0.60, hybrid + reranker 0.74 |
+| Nutrition retrieval | Same comparison | Hit@5: 0.976, 0.905, 0.929 respectively |
+| Fitness retrieval | Earlier reported comparison | Reranking improved MRR@5 from 0.44 to 0.58 |
+| Live nutrition answers | Four 42-query runs through direct nutrition evaluation endpoint | 16/42, 34/42, 39/42, 37/42 citation-valid |
+| Live normal-chat routing | 42 nutrition queries through `/v1/chat` | 27 nutrition-only, 5 both agents, 10 neither |
+| Automated tests | Latest reported local run | 195 passing with one module excluded; 46% overall coverage measured earlier at 169 tests |
 
-### Reproduce evaluations
+### Retrieval comparison
 
-Run the test suite:
+| Nutrition retrieval mode | MRR@5 | Hit@5 | Median latency |
+|---|---:|---:|---:|
+| Vector-only | 0.71 | 0.976 | 2.9 s |
+| Hybrid (RRF) | 0.60 | 0.905 | Not separately stated in the supplied summary |
+| Hybrid + cross-encoder reranker | 0.74 | 0.929 | 5.6 s |
+
+The reranker improved ranking quality over plain hybrid RRF on this dataset, but vector-only had the highest Hit@5 and roughly half the median latency of reranked retrieval (2.9 s vs 5.6 s). These are retrieval timings, not end-to-end API latency. The reranker results came from a locally hosted reranker; its availability in production was not confirmed.
+
+### Live nutrition answer reliability
+
+The live answer evaluation used 42 synthetic nutrition questions and checked whether returned answers contained valid citation labels. It did **not** establish that cited passages supported the claims.
+
+| Run | Pacing | Configuration | Citation-valid |
+|---|---:|---|---:|
+| Earlier run | Not recorded | Before diagnostics | 21/42 |
+| A | 3 s | Before cooldown fix | 16/42 |
+| B | 20 s | Before cooldown fix | 34/42 |
+| C | 20 s | After cooldown fix | 39/42 |
+| D | 20 s | After fix, with model provenance | 37/42 |
+
+The cooldown fix stopped a truncated reply from triggering a five-minute cooldown that could lock out all three models. Run C's remaining failures were three missing-citation responses. Run D's five failures were provider outages. In run D, Groq Qwen answered 27 cases, OpenRouter answered 7, Groq GPT-OSS answered 4, and 4 cases reached no model.
+
+**Important routing distinction:** these live nutrition-answer runs called the nutrition agent directly through the internal evaluation route. They bypassed normal keyword routing. In a separate 42-query test through `/v1/chat`, only 27 questions reached nutrition alone, 5 reached both agents and 10 reached neither. Therefore, direct nutrition-agent citation results must not be presented as end-to-end chat-routing success.
+
+### Reproduce and interpret
+
+Run the automated tests:
 
 ```powershell
 pytest -q
 ```
+
+The latest reported run had 195 passing tests with one module excluded. Coverage was 46% overall when measured at 169 tests; the orchestrator and nutrition agent were reported at approximately 97–99% coverage at that point. Check the current local output and CI run before quoting these as the latest commit's results.
 
 Run the routing benchmark:
 
@@ -202,8 +233,7 @@ python scripts/benchmark_retrieval.py --domain fitness --dataset evaluation/data
 python scripts/benchmark_retrieval.py --domain nutrition --dataset evaluation/datasets/nutrition.jsonl --output artifacts/evaluation/nutrition-retrieval.json --k 5
 ```
 
-For the full methodology, dataset requirements, interpretation rules and release-readiness checklist, see [EVALUATION.md](EVALUATION.md) and [evaluation/datasets/README.md](evaluation/datasets/README.md).
-
+For methodology, dataset details, interpretation and release-readiness checks, see [EVALUATION.md](EVALUATION.md) and [evaluation/datasets/README.md](evaluation/datasets/README.md).
 ## Testing and CI
 
 GitHub Actions runs the Python CI workflow across Python 3.10–3.13. It performs compilation/import checks and runs the test suite with coverage, then uploads selected evaluation/contract reports.
@@ -212,12 +242,15 @@ Run tests locally with `pytest -q`. Treat the actual command output and the CI r
 
 ## Known limitations
 
-- **Workout knowledge RAG is not wired into programme generation.** The planner uses the structured exercise catalogue and deterministic profile constraints. Fitness RAG is used for retrieved general-fitness chat. This distinction matters when describing the system in interviews.
-- **Routing is keyword-based.** The orchestrator uses deterministic patterns. Ambiguous or unfamiliar nutrition wording can be routed to clarification or the wrong path. Mixed requests run fitness first and nutrition second, not in parallel.
-- **Nutrition citation checks are syntactic.** The agent verifies that citation labels exist in the retrieved set, but does not automatically prove that every cited passage entails the associated claim.
-- **Retrieval quality needs reviewed labels.** Benchmark scripts and JSONL datasets exist, but quality scores should not be presented as independently validated until the labels and reports have been reviewed and versioned with the matching corpus snapshot.
-- **Workout constraint tests are not a clinical guarantee.** Deterministic equipment, difficulty and limitation checks reduce known mismatches; they do not establish that a programme is medically appropriate for every user.
-- **The nutrition reranker is optional.** When its configured service is unavailable, nutrition retrieval falls back to RRF. Reports must identify fallback cases rather than describing them as reranked results.
-- **Nutrition profile fields are sent to cloud LLM providers.** Dietary pattern, preferred/excluded foods, allergies and intolerances are included in the nutrition prompt. The prompt is marked as profile context and is not cached; in hybrid mode these marked requests remain on the local model.
-- **MCP and A2A are not implemented.** They remain possible future integration options; the current agents are in-process components behind shared contracts.
+- **Workout knowledge RAG is not wired into programme generation.** The deterministic planner uses the structured exercise catalogue and profile constraints. Fitness RAG supports retrieved general-fitness chat, not the current programme-building path.
+- **Routing is keyword-based.** It scored 35/40 on the held-out routing set. In a separate live chat test, 10 of 42 nutrition questions reached neither agent. The live nutrition-answer citation tests bypassed normal routing.
+- **Live answer reliability varies.** Citation-valid results ranged from 16/42 to 39/42 depending on provider availability and request pacing. Citation-valid means labels resolve to retrieved sources, not that sources support the claims.
+- **Nutrition factual entailment is not automatically checked.** The validator checks citation labels; a human review is still needed to assess whether claims are supported.
+- **Evaluation datasets are synthetic and developer-labelled.** The results are useful engineering regression evidence, but they are not independent user studies or clinical validation.
+- **Reranker deployment is unconfirmed.** The retrieval comparison used a locally hosted reranker; one run without it fell back to plain hybrid RRF.
+- **Workout constraint results are not trainer approval.** 90/90 passing generated profiles shows the deterministic constraints held for those cases, not that a qualified trainer would approve every programme.
+- **End-to-end performance and request cost are not measured.** Retrieval timings and a low-concurrency live answer run are not a load test.
+- **Safety tests cover deterministic backend rules.** They do not comprehensively measure how the LLM handles unsafe or adversarial requests.
+- **Nutrition preferences are sent to cloud LLM providers.** Dietary pattern, allergies and excluded foods are included in nutrition prompts; prompts marked as profile data are not cached.
+- **MCP and A2A are not implemented.** The current agents are in-process components behind shared contracts.
 - **The chat stream endpoint is not token streaming.** It completes the chat request and then streams the finished response.
