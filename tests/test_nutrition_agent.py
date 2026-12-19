@@ -328,11 +328,11 @@ def _diet_profile():
 
 def _diet_answer(meal):
     return (
-        "## Summary\\nA practical plan for your goal.\\n"
-        "## Meals\\n### 07:30 AM | Breakfast\\n"
-        f"- {meal} [S1]\\n"
-        "## Tips\\n- Choose balanced portions [S1].\\n"
-        "## Note\\nGeneral guidance.\\n"
+        "## Summary\nA practical plan for your goal.\n"
+        "## Meals\n### 07:30 AM | Breakfast\n"
+        f"- {meal} [S1]\n"
+        "## Tips\n- Choose balanced portions [S1].\n"
+        "## Note\nGeneral guidance.\n"
     )
 
 
